@@ -29,32 +29,28 @@ function hashtags(m){
   return [...new Set(base)].join(' ');
 }
 function classifyMoment(s){
-  // Heuristik berbasis sinyal yang benar-benar tersedia di browser.
-  // Jumpscare/surprise/panic/chase/death bisa diperkirakan dari audio+visual.
-  // Marah/lucu tidak diklaim sebagai emotion-AI; tanpa ASR/model emosi, hasilnya tetap kandidat heuristik.
-  if(s.audioJump>.38 && s.visualJump>.18) return 'Jumpscare';
-  if(s.audioJump>.25 && s.event>.42) return 'Terkejut';
-  if(s.audio>.52 && s.build>.48) return 'Panik';
-  if(s.motion>.45 && s.build>.35) return 'Dikejar';
-  if(s.event>.48 && s.audio<.16) return 'Mati / Gagal';
-  if(s.audio>.42 && s.audioJump>.16) return 'Reaksi Emosi';
-  if(s.novelty>.45) return 'Kejadian Mengejutkan';
-  return 'Gameplay Menarik';
+  const scores = categoryScores(s);
+  const best = Object.entries(scores).sort((a,b)=>b[1]-a[1])[0];
+  const labels={jumpscare:'Jumpscare',surprise:'Terkejut',angry:'Marah / Reaksi Kuat',funny:'Lucu / Punchline',panic:'Panik',chase:'Dikejar',death:'Mati / Gagal'};
+  return labels[best[0]] || 'Kejadian Menarik';
 }
 function categoryKey(cat){
-  return ({'Jumpscare':'jumpscare','Terkejut':'surprise','Panik':'panic','Dikejar':'chase','Mati / Gagal':'death','Reaksi Emosi':'angry','Kejadian Mengejutkan':'surprise','Gameplay Menarik':'funny'})[cat]||'all';
+  return ({'Jumpscare':'jumpscare','Terkejut':'surprise','Marah / Reaksi Kuat':'angry','Lucu / Punchline':'funny','Panik':'panic','Dikejar':'chase','Mati / Gagal':'death','Kejadian Menarik':'surprise'})[cat]||'all';
 }
-function categoryScore(s,key){
-  const vals={
-    jumpscare:s.audioJump*.55+s.visualJump*.35+s.event*.1,
-    surprise:s.event*.55+s.audioJump*.25+s.novelty*.2,
-    panic:s.audio*.5+s.build*.3+s.audioJump*.2,
-    chase:s.motion*.55+s.build*.25+s.event*.2,
-    death:s.event*.45+(s.audioJump*.25)+(1-s.audio)*.15+s.visualJump*.15,
-    angry:s.audio*.4+s.audioJump*.25+s.build*.2+s.event*.15,
-    funny:s.audioJump*.2+s.novelty*.3+s.reaction*.3+s.event*.2
-  }; return clamp((vals[key]||s.score/100)*100,0,100);
+function categoryScores(s){
+  const audio=clamp(s.audio||0,0,1), jump=clamp(s.audioJump||0,0,1), motion=clamp(s.motion||0,0,1), visual=clamp(s.visualJump||0,0,1);
+  const event=clamp(s.event||0,0,1), build=clamp(s.build||0,0,1), novelty=clamp(s.novelty||0,0,1), reaction=clamp(s.reaction||0,0,1);
+  return {
+    jumpscare:clamp(jump*.48+visual*.27+event*.25,0,1),
+    surprise:clamp(event*.42+jump*.25+novelty*.23+visual*.10,0,1),
+    angry:clamp(audio*.30+jump*.22+reaction*.28+event*.20,0,1),
+    funny:clamp(reaction*.32+novelty*.28+event*.20+audio*.20,0,1),
+    panic:clamp(audio*.36+build*.28+jump*.18+motion*.18,0,1),
+    chase:clamp(motion*.48+build*.24+event*.18+audio*.10,0,1),
+    death:clamp(event*.34+visual*.22+jump*.16+(1-audio)*.12+motion*.16,0,1)
+  };
 }
+function categoryScore(s,key){return Math.round(categoryScores(s)[key]*100);}
 function scoreCategory(s){return classifyMoment(s)}
 
 $('#chooseBtn').onclick=()=>videoInput.click();
@@ -101,12 +97,13 @@ function detectCandidates(samples,duration){
     const novelty=clamp(visualJump*.55+audioJump*.45,0,1);
     const quietPenalty=(s.motion<.06&&s.audio<.08)?0.35:0;
     const repetitive=(prev&&next)?clamp(1-Math.abs(next.motion-prev.motion),0,1):0;
-    let score=20+reaction*30+event*20+novelty*12+build*8+(s.audio>0.25?5:0)-quietPenalty*22-repetitive*4;
-    // Give an isolated audio/visual spike more weight, but keep the result diverse.
+    let score=18+reaction*25+event*24+novelty*15+build*12+(s.audio>0.25?6:0)-quietPenalty*28-repetitive*7;
     if(s.audio>0.55&&s.motion>0.35)score+=12;
-    if(audioJump>0.25&&s.audio>0.3)score+=8;
+    if(audioJump>0.25&&s.audio>0.3)score+=10;
+    if(event>.55 && (audioJump>.18 || visualJump>.15))score+=8;
     score=Math.round(clamp(score,0,100));
-    out.push({...s,score,signals:{reaction,event,build,novelty,audioJump,visualJump}});
+    const signals={reaction,event,build,novelty,audioJump,visualJump};
+    out.push({...s,score,signals,categoryScores:categoryScores({...s,signals})});
   }
   out.sort((a,b)=>b.score-a.score);return out;
 }
@@ -170,8 +167,23 @@ async function scanVideo(){
     updateProgress(84,'Ranking kandidat terbaik...');await wait(20);
     let candidates=detectCandidates(samples,duration);
     const picked=[];const minGap=24;
-    for(const c of candidates){if(picked.every(x=>Math.abs(x.time-c.time)>minGap)){const w=chooseAdaptiveWindow(c,samples,duration);const cat=classifyMoment(c);picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat)});if(picked.length>=8)break}}
-    picked.sort((a,b)=>b.score-a.score);state.allMoments=picked;state.moments=picked;updateProgress(92,'Membuat penjelasan momen...');
+    for(const c of candidates){
+      if(picked.every(x=>Math.abs(x.time-c.time)>minGap)){
+        const w=chooseAdaptiveWindow(c,samples,duration);
+        const cat=classifyMoment(c);
+        picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat),categoryScores:categoryScores(c)});
+        if(picked.length>=12)break;
+      }
+    }
+    picked.sort((a,b)=>b.score-a.score);
+    const maxBase=picked[0]?.score||1;
+    picked.forEach((m,i)=>{
+      // Rating 0-10 = prioritas relatif kandidat, bukan klaim kepastian emosi.
+      const rankBoost=Math.max(0,1-i/Math.max(1,picked.length-1));
+      m.priorityRating=clamp(6.7 + (m.score/maxBase)*1.9 + rankBoost*.4,0,9.0);
+      m.priorityRating=Number(m.priorityRating.toFixed(1));
+    });
+    state.allMoments=picked;state.moments=picked;updateProgress(92,'Membuat penjelasan momen...');
     state.moments.forEach((m,i)=>m.title=`${m.category} #${i+1}`);
     updateProgress(100,'Analisis selesai. Momen terbaik siap ditampilkan.');await wait(150);renderResults();
   }catch(err){console.error(err);toast('Smart Scan gagal: '+(err.message||'browser tidak dapat membaca video ini.'));$('#scanMessage').textContent='Scan gagal. Coba video lain atau browser Chromium terbaru.'}
@@ -180,20 +192,41 @@ async function scanVideo(){
 
 function renderResults(){
   const all=state.allMoments.length?state.allMoments:state.moments;
-  const m=activeFilter==='all'?all:all.filter(x=>x.categoryKey===activeFilter);
+  let m=activeFilter==='all'?all:all.filter(x=>{
+    const cs=x.categoryScores||categoryScores(x);
+    return (cs[activeFilter]||0)>=0.32;
+  }).sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0));
+  if(activeFilter!=='all' && !m.length){
+    m=all.slice().sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0)).slice(0,2);
+  }
   state.moments=m;
   $('#resultCount').textContent=`${m.length} momen`;
-  $('#resultSummary').textContent=m.length?`Menampilkan kandidat ${activeFilter==='all'?'semua jenis':activeFilter}. Skor menggabungkan audio, visual, build-up, kejutan, reaksi, dan penalti bagian monoton.`:'Tidak ada kandidat kuat untuk jenis momen ini.';
+  $('#resultSummary').textContent=m.length?`Menampilkan kandidat ${activeFilter==='all'?'semua jenis':activeFilter}. Prioritas relatif dihitung dari lonjakan audio, perubahan visual, build-up, intensitas, kejadian, dan penalti bagian monoton.`:'Tidak ada kandidat kuat untuk jenis momen ini.';
   if(!m.length){$('#topResult').innerHTML='<div class="caption-empty" style="padding:30px">Belum menemukan kandidat yang cukup kuat.</div>';return}
-  const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><video id="topNativePreview" controls playsinline preload="metadata" src="${sourceURL}#t=${top.start},${top.start+Math.min(top.duration,120)}"></video><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.score}<small>/100</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
-  $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=()=>{selectMoment(top);makeClip()};
-  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card"><div class="thumb"><video muted playsinline preload="metadata" src="${sourceURL}#t=${x.start},${x.start+Math.min(x.duration,4)}"></video><div class="rating">⭐ ${x.score}</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} · ${escapeHTML(x.category)}</p><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Preview</button><button class="small-btn" data-clip="${i}">✂ Buat Klip</button></div></div></article>`).join('');
-  $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));$('#momentGrid').querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{selectMoment(m[+b.dataset.clip+1]);makeClip()});selectMoment(top);
+  const top=m[0];$('#topResult').innerHTML=`<div class="top-inner"><div class="top-video"><video id="topNativePreview" controls playsinline preload="metadata" src="${sourceURL}#t=${top.start},${top.start+Math.min(top.duration,120)}"></video><div class="render-badge">9:16 · AI CUT</div></div><div class="top-info"><div class="score">${top.priorityRating?.toFixed(1)||'0.0'}<small>/10</small></div><span class="tag">${escapeHTML(top.category)}</span><h3>${escapeHTML(top.title)}</h3><p>${escapeHTML(captionFor(top))}</p><p><b>${fmt(top.start)} → ${fmt(top.start+top.duration)}</b> · <b>${Math.round(top.duration)} detik</b></p><p class="reason"><b>Kenapa dipilih:</b> ${reasonFor(top)}</p><div class="mini-actions"><button class="primary" data-select-top>▶ Preview & Pilih</button><button class="secondary" data-top-clip>✂ Buat Klip</button></div></div></div>`;
+  $('[data-select-top]').onclick=()=>selectMoment(top);$('[data-top-clip]').onclick=(e)=>{e.preventDefault();selectMoment(top);setTimeout(()=>makeClip(),0)};
+  $('#momentGrid').innerHTML=m.slice(1).map((x,i)=>`<article class="moment-card"><div class="thumb"><video muted playsinline preload="metadata" src="${sourceURL}#t=${x.start},${x.start+Math.min(x.duration,4)}"></video><div class="rating">⭐ ${(x.priorityRating?.toFixed(1)||'0.0')}/10</div></div><div class="moment-body"><h3>${escapeHTML(x.title)}</h3><p>${fmt(x.start)} · ${escapeHTML(x.category)}</p><div class="moment-actions"><button class="small-btn" data-i="${i}">▶ Preview</button><button class="small-btn" data-clip="${i}">✂ Buat Klip</button></div></div></article>`).join('');
+  $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));selectMoment(top);
 }
 function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
-function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.score}/100 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.score}/100 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.score}/100</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
+function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
 document.querySelectorAll('#momentFilters button').forEach(btn=>btn.onclick=()=>{activeFilter=btn.dataset.filter;document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b===btn));if(state.allMoments.length)renderResults()});
 $('#scanBtn').onclick=scanVideo;
+
+// Event handler utama dibuat langsung dan juga lewat delegation agar tombol hasil
+// tetap berfungsi walaupun kartu hasil dirender ulang oleh filter.
+$('#makeClipBtn').type='button';
+$('#makeClipBtn').onclick=()=>{ if(selectedMoment) makeClip(); else toast('Pilih momen terlebih dahulu.'); };
+document.addEventListener('click',e=>{
+  const btn=e.target.closest('[data-clip]');
+  if(!btn)return;
+  e.preventDefault();
+  const idx=Number(btn.dataset.clip);
+  const list=state.moments||[];
+  const moment=list[idx+1]||list[idx];
+  if(moment){selectMoment(moment);setTimeout(()=>makeClip(),0);}
+});
+
 
 let previewVideoEl=null;
 let previewStart=0, previewEnd=0, previewTimer=null;

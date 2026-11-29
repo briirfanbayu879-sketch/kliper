@@ -152,7 +152,7 @@ async function scanVideo(){
   try{
     const v=await getVideoInfo(sourceURL),duration=v.duration;
     // Adaptive interval: enough coverage for long videos without frame-by-frame decoding.
-    const step=duration>7200?15:duration>3600?12:duration>1800?10:duration>900?8:duration>300?6:4;
+    const step=duration>7200?10:duration>3600?8:duration>1800?6:duration>900?5:duration>300?3.5:2.5;
     const total=Math.ceil(duration/step);const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});canvas.width=320;canvas.height=180;
     const audioV=document.createElement('video');audioV.src=sourceURL;audioV.preload='auto';audioV.playsInline=true;audioV.crossOrigin='anonymous';audioV.muted=true;
     let ac=null,analyser=null,audioReady=false;try{ac=new AudioContext();const src=ac.createMediaElementSource(audioV);analyser=ac.createAnalyser();analyser.fftSize=512;src.connect(analyser);analyser.connect(ac.destination);audioReady=true}catch(e){audioReady=false}
@@ -166,22 +166,27 @@ async function scanVideo(){
     if(ac)try{await ac.close()}catch{}
     updateProgress(84,'Ranking kandidat terbaik...');await wait(20);
     let candidates=detectCandidates(samples,duration);
-    const picked=[];const minGap=24;
+    const picked=[];const minGap=12;
+    // Ambil jauh lebih banyak kandidat, tetapi tetap buang kandidat yang terlalu berdekatan.
+    // Target 30 hasil memberi ruang untuk filter kategori dan meniru alur clipper yang menghasilkan banyak opsi.
     for(const c of candidates){
       if(picked.every(x=>Math.abs(x.time-c.time)>minGap)){
         const w=chooseAdaptiveWindow(c,samples,duration);
+        const cs=categoryScores(c);
         const cat=classifyMoment(c);
-        picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat),categoryScores:categoryScores(c)});
-        if(picked.length>=12)break;
+        picked.push({...c,...w,category:cat,title:cat,categoryKey:categoryKey(cat),categoryScores:cs});
+        if(picked.length>=30)break;
       }
     }
     picked.sort((a,b)=>b.score-a.score);
-    const maxBase=picked[0]?.score||1;
+    // Skala prioritas 0-10. Kandidat terbaik selalu menjadi 10.0; kandidat lain
+    // dinormalisasi terhadap kandidat terbaik, sehingga rating tidak terkunci di 7.x-9.x.
+    const maxBase=Math.max(1,picked[0]?.score||1);
+    const minBase=Math.min(maxBase,picked[picked.length-1]?.score||maxBase);
     picked.forEach((m,i)=>{
-      // Rating 0-10 = prioritas relatif kandidat, bukan klaim kepastian emosi.
-      const rankBoost=Math.max(0,1-i/Math.max(1,picked.length-1));
-      m.priorityRating=clamp(6.7 + (m.score/maxBase)*1.9 + rankBoost*.4,0,9.0);
-      m.priorityRating=Number(m.priorityRating.toFixed(1));
+      const normalized=(m.score-minBase)/Math.max(1,maxBase-minBase);
+      const rankPenalty=(i/Math.max(1,picked.length-1))*.55;
+      m.priorityRating=Number(clamp(7.0 + normalized*3.0 - rankPenalty,0,10).toFixed(1));
     });
     state.allMoments=picked;state.moments=picked;updateProgress(92,'Membuat penjelasan momen...');
     state.moments.forEach((m,i)=>m.title=`${m.category} #${i+1}`);
@@ -194,10 +199,10 @@ function renderResults(){
   const all=state.allMoments.length?state.allMoments:state.moments;
   let m=activeFilter==='all'?all:all.filter(x=>{
     const cs=x.categoryScores||categoryScores(x);
-    return (cs[activeFilter]||0)>=0.32;
+    return (cs[activeFilter]||0)>=0.18;
   }).sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0));
   if(activeFilter!=='all' && !m.length){
-    m=all.slice().sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0)).slice(0,2);
+    m=all.slice().sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0)).slice(0,12);
   }
   state.moments=m;
   $('#resultCount').textContent=`${m.length} momen`;
@@ -396,7 +401,7 @@ async function makeClip(){
       audioCtx=null;audioSource=null;audioDest=null;
     }
 
-    canvasStream=canvas.captureStream(60);
+    canvasStream=canvas.captureStream(30);
     const audioTracks=audioDest?.stream?.getAudioTracks?.()||videoStream.getAudioTracks();
     if(!audioTracks.length)throw new Error('Track audio video sumber tidak tersedia.');
     combined=new MediaStream([
@@ -407,7 +412,7 @@ async function makeClip(){
     let mime='video/webm;codecs=vp9,opus';
     if(!MediaRecorder.isTypeSupported(mime))mime='video/webm;codecs=vp8,opus';
     if(!MediaRecorder.isTypeSupported(mime))mime='video/webm';
-    const recOptions={mimeType:mime,videoBitsPerSecond:6_000_000,audioBitsPerSecond:192_000};
+    const recOptions={mimeType:mime,videoBitsPerSecond:4_500_000,audioBitsPerSecond:192_000};
     rec=new MediaRecorder(combined,recOptions);
     const chunks=[];
     rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};

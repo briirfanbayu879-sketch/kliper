@@ -417,140 +417,92 @@ function drawVertical(ctx,v,w,h){
 
 function waitForEvent(target,event){return new Promise((resolve,reject)=>{const ok=()=>{cleanup();resolve()};const bad=()=>{cleanup();reject(target.error||new Error(`Event ${event} gagal`))};const cleanup=()=>{target.removeEventListener(event,ok);target.removeEventListener('error',bad)};target.addEventListener(event,ok,{once:true});target.addEventListener('error',bad,{once:true})})}
 
+let ffmpegInstance=null;
+async function getFFmpeg(){
+  if(ffmpegInstance)return ffmpegInstance;
+  if(!window.FFmpegWASM||!window.FFmpegUtil)throw new Error('FFmpeg WebAssembly belum termuat. Periksa koneksi internet lalu reload halaman.');
+  const {FFmpeg}=window.FFmpegWASM;
+  const {toBlobURL}=window.FFmpegUtil;
+  const ff=new FFmpeg();
+  ff.on('progress',({progress})=>{
+    $('#exportStatus').textContent=`Menyusun klip tanpa patah-patah... ${Math.round(progress*100)}%`;
+  });
+  const base='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd';
+  await ff.load({
+    coreURL:await toBlobURL(`${base}/ffmpeg-core.js`,'text/javascript'),
+    wasmURL:await toBlobURL(`${base}/ffmpeg-core.wasm`,'application/wasm')
+  });
+  ffmpegInstance=ff;
+  return ff;
+}
+function ffEsc(v){return String(v).replace(/[^a-zA-Z0-9_.-]/g,'_')}
 async function makeClip(){
   if(!selectedMoment||!sourceURL)return;
   $('#makeClipBtn').disabled=true;
-  $('#exportStatus').textContent='Menyiapkan klip...';
+  $('#exportStatus').textContent='Menyiapkan encoder video...';
   if(generatedURL){URL.revokeObjectURL(generatedURL);generatedURL=null;}
-
-  let v=null, audioCtx=null, audioSource=null, audioDest=null, canvasStream=null, videoStream=null, combined=null, rec=null;
   try{
-    v=document.createElement('video');
-    v.src=sourceURL;
-    v.preload='auto';
-    v.playsInline=true;
-    v.crossOrigin='anonymous';
-    v.muted=false;
-    v.volume=1;
-    await waitForEvent(v,'loadedmetadata');
-    if(!v.duration||!Number.isFinite(v.duration))throw new Error('Durasi video tidak terbaca.');
+    const ff=await getFFmpeg();
+    const inputName=`input_${Date.now()}.webm`;
+    const outputName=`clip_${Date.now()}.webm`;
+    const response=await fetch(sourceURL);
+    if(!response.ok)throw new Error('Video sumber tidak bisa dibaca.');
+    const inputBytes=new Uint8Array(await response.arrayBuffer());
+    await ff.writeFile(inputName,inputBytes);
 
-    const start=clamp(Number(selectedMoment.start)||0,0,Math.max(0,v.duration-.05));
-    const end=Math.min(v.duration,start+clamp(Number(selectedMoment.duration||selectedMoment.sourceDuration)||1,.1,120));
-    const total=Math.max(.1,end-start);
+    const probe=document.createElement('video');
+    probe.src=sourceURL;probe.preload='metadata';probe.muted=true;
+    await waitForEvent(probe,'loadedmetadata');
+    const vw=probe.videoWidth||1280,vh=probe.videoHeight||720;
+    const start=clamp(Number(selectedMoment.start)||0,0,Math.max(0,probe.duration-.05));
+    const duration=Math.min(120,Math.max(.5,Number(selectedMoment.duration||selectedMoment.sourceDuration)||1),probe.duration-start);
 
-    // Deteksi facecam tetap sama; hanya jalur export yang diperbaiki.
-    facecamRegion=null;
-    try{facecamRegion=await detectFacecamRegion(v);if(facecamRegion)facecamRegion.face=detectFaceCropInRegion(v,facecamRegion)}catch(e){console.warn('Facecam heuristic unavailable',e)}
+    // Ambil area facecam yang sama dengan algoritma aplikasi. FFmpeg melakukan
+    // decoding + compositing frame-by-frame secara native, jadi tidak memakai
+    // canvas.captureStream()/MediaRecorder yang menyebabkan frame drop dan audio glitch.
+    let region=facecamRegion;
+    if(!region){
+      try{region=await detectFacecamRegion(probe);if(region)region.face=detectFaceCropInRegion(probe,region)}catch{}
+    }
+    let face=region?.face;
+    let fx=face?face.x:region?vw*region.x:vw*.62;
+    let fy=face?face.y:region?vh*region.y:vh*.58;
+    let fw=face?face.w:region?vw*region.w:vw*.38;
+    let fh=face?face.h:region?vh*region.h:vh*.42;
+    fx=clamp(fx,0,vw-2);fy=clamp(fy,0,vh-2);fw=clamp(fw,2,vw-fx);fh=clamp(fh,2,vh-fy);
 
-    const canvas=document.createElement('canvas');
-    canvas.width=720;
-    canvas.height=1280;
-    const ctx=canvas.getContext('2d',{alpha:false});
-    if(!ctx)throw new Error('Canvas tidak tersedia.');
+    // Jika facecam berada di bawah, kurangi area gameplay agar facecam tidak
+    // ikut masuk ke panel gameplay. Jika tidak terdeteksi, gunakan bagian atas
+    // sebagai gameplay dan bagian bawah sebagai reaction panel.
+    let topH=vh;
+    if(region&&region.y>.45)topH=Math.max(vh*.55,region.y*vh+region.h*vh*.15);
+    topH=Math.floor(topH);
 
-    if(typeof v.captureStream!=='function')throw new Error('Browser tidak mendukung captureStream. Gunakan Chrome/Edge terbaru.');
-    videoStream=v.captureStream();
-    if(!videoStream.getVideoTracks().length)throw new Error('Track video sumber tidak tersedia.');
-
-    // Gunakan audio track asli dari captureStream sumber. Ini menghindari
-    // resampling WebAudio yang pada beberapa browser membuat suara tersendat/hilang.
-    canvasStream=canvas.captureStream(60);
-    const audioTracks=videoStream.getAudioTracks();
-    if(!audioTracks.length)throw new Error('Track audio video sumber tidak tersedia.');
-    combined=new MediaStream([
-      ...canvasStream.getVideoTracks(),
-      ...audioTracks
+    // Output 720x1280: gameplay 896px, reaction-face 384px.
+    // vstack menjaga timing asli sumber dan audio dipetakan langsung dari input.
+    const filter=`[0:v]split=2[g][f];[g]crop=iw:${topH}:0:0,scale=704:896:force_original_aspect_ratio=increase,crop=704:896[game];[f]crop=${Math.max(2,Math.floor(fw))}:${Math.max(2,Math.floor(fh))}:${Math.floor(fx)}:${Math.floor(fy)},scale=704:384:force_original_aspect_ratio=increase,crop=704:384[face];[game][face]vstack=inputs=2,format=yuv420p[outv]`;
+    $('#exportStatus').textContent='Meng-encode video + audio asli... 0%';
+    await ff.exec([
+      '-ss',String(start),'-t',String(duration),'-i',inputName,
+      '-filter_complex',filter,'-map','[outv]','-map','0:a?','-c:v','libvpx-vp9','-b:v','5M','-crf','31','-deadline','good','-cpu-used','4','-row-mt','1','-r','30','-c:a','libopus','-b:a','160k','-shortest','-f','webm',outputName
     ]);
-
-    let mime='video/webm;codecs=vp9,opus';
-    if(!MediaRecorder.isTypeSupported(mime))mime='video/webm;codecs=vp8,opus';
-    if(!MediaRecorder.isTypeSupported(mime))mime='video/webm';
-    const recOptions={mimeType:mime,videoBitsPerSecond:6_000_000,audioBitsPerSecond:192_000};
-    rec=new MediaRecorder(combined,recOptions);
-    const chunks=[];
-    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-
-    await seek(v,start);
-    if(audioCtx&&audioCtx.state==='suspended')await audioCtx.resume();
-    v.muted=false;
-    v.volume=1;
-
-    let recording=true, raf=0, lastDraw=-1, frameCount=0;
-    const drawFrame=()=>{
-      if(!recording)return;
-      drawVertical(ctx,v,canvas.width,canvas.height);
-      frameCount++;
-    };
-
-    // Sinkronkan penggambaran canvas dengan frame video yang benar-benar
-    // sudah didecode. Ini mengurangi frame loncat/duplikasi pada hasil export.
-    const useVideoFrameCallback=typeof v.requestVideoFrameCallback==='function';
-    const onVideoFrame=(_,meta)=>{
-      if(!recording)return;
-      drawFrame();
-      if(recording)v.requestVideoFrameCallback(onVideoFrame);
-    };
-
-    rec.start(250);
-    await v.play();
-    if(useVideoFrameCallback)v.requestVideoFrameCallback(onVideoFrame);
-    else{
-      const loop=ts=>{
-        if(!recording)return;
-        if(lastDraw<0 || ts-lastDraw>=16){drawFrame();lastDraw=ts;}
-        raf=requestAnimationFrame(loop);
-      };
-      raf=requestAnimationFrame(loop);
-    }
-
-    $('#exportStatus').textContent='Merekam 9:16 + audio... 0%';
-    while(v.currentTime<end-.035){
-      const p=clamp((v.currentTime-start)/total,0,1);
-      $('#exportStatus').textContent=`Merekam 9:16 + audio... ${Math.round(p*100)}%`;
-      await wait(100);
-    }
-
-    recording=false;
-    if(raf)cancelAnimationFrame(raf);
-    drawFrame();
-    v.pause();
-    await wait(120);
-
-    await new Promise((resolve,reject)=>{
-      const ok=()=>{cleanup();resolve()};
-      const bad=e=>{cleanup();reject(e)};
-      const cleanup=()=>{rec.removeEventListener('stop',ok);rec.removeEventListener('error',bad)};
-      rec.addEventListener('stop',ok,{once:true});
-      rec.addEventListener('error',bad,{once:true});
-      rec.stop();
-    });
-
-    if(frameCount<2)throw new Error('Frame video tidak berhasil direkam.');
-    const blob=new Blob(chunks,{type:mime.split(';')[0]});
-    if(blob.size<1000)throw new Error('File hasil terlalu kecil; proses rekam gagal.');
-
+    const out=await ff.readFile(outputName);
+    if(!out||out.length<10000)throw new Error('Encoder menghasilkan file yang tidak valid.');
+    const blob=new Blob([out.buffer],{type:'video/webm'});
     generatedURL=URL.createObjectURL(blob);
     $('#downloadBtn').href=generatedURL;
     $('#downloadBtn').download=`AI-CLIP-${selectedMoment.title.replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.webm`;
     $('#downloadBtn').classList.remove('hidden','disabled');
     $('#downloadBtn').setAttribute('aria-disabled','false');
-    $('#downloadNote').textContent='Klip siap. Klik Download Klip untuk menyimpan WebM 9:16 dengan audio game + suara konten kreator.';
-    $('#exportStatus').textContent=facecamRegion?'Klip siap — gameplay atas + wajah kreator bawah + audio asli.':'Klip siap — gameplay atas + audio asli.';
+    $('#downloadNote').textContent='Klip siap — video dikodekan frame-by-frame dengan FFmpeg WebAssembly, gameplay atas + wajah kreator bawah + audio asli.';
+    $('#exportStatus').textContent='Klip selesai — encoding stabil + audio game dan kreator dipertahankan.';
     toast('Klip selesai dibuat.');
+    try{await ff.deleteFile(inputName);await ff.deleteFile(outputName)}catch{}
   }catch(e){
     console.error(e);
-    $('#exportStatus').textContent='Export gagal: '+(e.message||'browser tidak mendukung perekaman.');
+    $('#exportStatus').textContent='Export gagal: '+(e.message||'encoder browser gagal.');
     toast('Export gagal.');
   }finally{
-    try{if(rec&&rec.state!=='inactive')rec.stop()}catch{}
-    try{combined?.getTracks().forEach(t=>t.stop())}catch{}
-    try{canvasStream?.getTracks().forEach(t=>t.stop())}catch{}
-    try{videoStream?.getTracks().forEach(t=>t.stop())}catch{}
-    try{audioSource?.disconnect()}catch{}
-    try{audioDest?.stream?.getTracks().forEach(t=>t.stop())}catch{}
-    try{await audioCtx?.close()}catch{}
-    try{v?.pause()}catch{}
     $('#makeClipBtn').disabled=false;
   }
 }

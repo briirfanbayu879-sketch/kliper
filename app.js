@@ -443,7 +443,8 @@ async function makeClip(){
   if(generatedURL){URL.revokeObjectURL(generatedURL);generatedURL=null;}
   try{
     const ff=await getFFmpeg();
-    const inputName=`input_${Date.now()}.webm`;
+    const inputExt=(sourceFile?.name||'').toLowerCase().endsWith('.mp4')?'mp4':((sourceFile?.name||'').toLowerCase().endsWith('.mov')?'mov':'webm');
+    const inputName=`input_${Date.now()}.${inputExt}`;
     const outputName=`clip_${Date.now()}.webm`;
     const response=await fetch(sourceURL);
     if(!response.ok)throw new Error('Video sumber tidak bisa dibaca.');
@@ -483,8 +484,8 @@ async function makeClip(){
     const filter=`[0:v]split=2[g][f];[g]crop=iw:${topH}:0:0,scale=704:896:force_original_aspect_ratio=increase,crop=704:896[game];[f]crop=${Math.max(2,Math.floor(fw))}:${Math.max(2,Math.floor(fh))}:${Math.floor(fx)}:${Math.floor(fy)},scale=704:384:force_original_aspect_ratio=increase,crop=704:384[face];[game][face]vstack=inputs=2,format=yuv420p[outv]`;
     $('#exportStatus').textContent='Meng-encode video + audio asli... 0%';
     await ff.exec([
-      '-ss',String(start),'-t',String(duration),'-i',inputName,
-      '-filter_complex',filter,'-map','[outv]','-map','0:a?','-c:v','libvpx-vp9','-b:v','5M','-crf','31','-deadline','good','-cpu-used','4','-row-mt','1','-r','30','-c:a','libopus','-b:a','160k','-shortest','-f','webm',outputName
+      '-ss',String(start),'-i',inputName,'-t',String(duration),
+      '-filter_complex',filter,'-map','[outv]','-map','0:a:0?','-c:v','libvpx-vp9','-b:v','6M','-crf','28','-deadline','good','-cpu-used','2','-row-mt','1','-r','30','-fps_mode','cfr','-c:a','libopus','-b:a','192k','-ar','48000','-ac','2','-af','aresample=async=1:first_pts=0','-shortest','-f','webm',outputName
     ]);
     const out=await ff.readFile(outputName);
     if(!out||out.length<10000)throw new Error('Encoder menghasilkan file yang tidak valid.');
@@ -501,6 +502,7 @@ async function makeClip(){
   }catch(e){
     console.error(e);
     $('#exportStatus').textContent='Export gagal: '+(e.message||'encoder browser gagal.');
+    $('#downloadNote').textContent='Export gagal. Pastikan video sumber masih tersedia dan browser menggunakan Chrome/Edge terbaru.';
     toast('Export gagal.');
   }finally{
     $('#makeClipBtn').disabled=false;

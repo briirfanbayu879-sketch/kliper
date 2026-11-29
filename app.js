@@ -12,21 +12,68 @@ function escapeHTML(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':
 function updateProgress(p,msg){$('#scanPercent').textContent=Math.round(p)+'%';$('#progressBar').style.width=Math.round(p)+'%';$('#scanMessage').textContent=msg}
 
 function captionFor(m){
-  const desc={
-    'Jumpscare + Reaction':'Kejadian mengejutkan memicu reaksi pemain yang kuat. Build-up dan reaksinya dipertahankan agar konteks tetap terasa.',
-    'Reaction / Emotion':'Perubahan emosi atau reaksi pemain menjadi pusat momen ini.',
-    'Funny / Punchline':'Ucapan atau kejadian pada bagian ini berpotensi menjadi punchline yang kuat.',
-    'Chase / Danger':'Situasi berbahaya atau pengejaran membuat tensi momen ini meningkat.',
-    'Surprise / Event':'Ada perubahan visual atau kejadian mendadak yang membuat bagian ini menonjol.',
-    'Story / Context':'Bagian ini memiliki konteks kejadian yang lebih kuat dibanding gameplay biasa.'
-  };return desc[m.category]||desc['Surprise / Event'];
+  const cat=(m.category||'').toLowerCase();
+  const templates={
+    jumpscare:[
+      'Jumpscare-nya datang tanpa aba-aba 😭 Reaksi setelahnya malah lebih parah.',
+      'Niatnya main santai, malah kena jumpscare begini 😭',
+      'Tunggu sampai bagian akhirnya… reaksi pemainnya nggak siap 😂'
+    ],
+    surprise:[
+      'Bagian ini benar-benar di luar dugaan. Tunggu sampai reaksinya muncul 😭',
+      'Plot twist yang bikin suasana langsung berubah 😳',
+      'Nggak ada yang nyangka kejadian ini muncul di sini…'
+    ],
+    funny:[
+      'Momen paling kocak dari sesi ini 😂 Tunggu punchline-nya sampai akhir.',
+      'Kalau kamu ketawa di bagian ini, berarti kita satu frekuensi 😂',
+      'Niat serius main, malah jadi momen sekocak ini 🤣'
+    ],
+    panic:[
+      'Paniknya mulai kelihatan… dan keputusan berikutnya malah bikin tambah kacau 😭',
+      'Satu detik tenang, detik berikutnya langsung panik total 😭',
+      'Kalau kamu di posisi ini, bakal lari atau diem? 👀'
+    ],
+    chase:[
+      'Dikejar tanpa sempat mikir 😭 Keputusan terakhirnya bikin tegang.',
+      'Nggak ada waktu buat santai—langsung dikejar sampai panik 😭',
+      'Bagian paling tegang saat pengejaran dimulai…'
+    ],
+    death:[
+      'Akhirnya malah kena juga 😭 Kesalahan kecilnya fatal.',
+      'Satu keputusan salah dan langsung tamat 😂',
+      'Game over yang datang terlalu cepat…'
+    ],
+    angry:[
+      'Reaksinya mulai panas setelah kejadian ini 😂',
+      'Kesabaran akhirnya habis juga 😭',
+      'Bagian ketika reaksi pemain berubah total…'
+    ]
+  };
+  const key=cat.includes('jump')?'jumpscare':cat.includes('surprise')||cat.includes('terkejut')?'surprise':cat.includes('funny')||cat.includes('lucu')?'funny':cat.includes('panic')||cat.includes('panik')?'panic':cat.includes('chase')||cat.includes('dikejar')?'chase':cat.includes('death')||cat.includes('mati')?'death':cat.includes('angry')||cat.includes('marah')?'angry':'surprise';
+  const arr=templates[key];return arr[(Number(m.rank||0))%arr.length];
 }
 function hashtags(m){
-  const base=['#gaming','#shorts','#tiktokgaming','#reels'];
-  if(/jumpscare|surprise/i.test(m.category))base.push('#jumpscare','#gamehoror');
-  else if(/funny|reaction/i.test(m.category))base.push('#lucu','#gamingreaction');
-  else if(/chase|danger/i.test(m.category))base.push('#horror','#gaming');
-  return [...new Set(base)].join(' ');
+  const cat=(m.category||'').toLowerCase();
+  const base=['#gaming','#gamingindonesia','#fyp','#shorts','#tiktokgaming','#reels'];
+  if(cat.includes('jump'))base.push('#jumpscare','#horror','#gamehoror','#reaction');
+  else if(cat.includes('funny')||cat.includes('lucu'))base.push('#lucu','#gamingreaction','#ngakak');
+  else if(cat.includes('panic')||cat.includes('panik'))base.push('#panik','#horror','#reaction');
+  else if(cat.includes('chase')||cat.includes('dikejar'))base.push('#kejaran','#horror','#survival');
+  else if(cat.includes('death')||cat.includes('mati'))base.push('#gameover','#fail','#gamingfail');
+  else if(cat.includes('angry')||cat.includes('marah'))base.push('#rage','#gamingreaction','#reaksi');
+  else base.push('#reaction','#momenviral');
+  return [...new Set(base)].slice(0,12).join(' ');
+}
+function viralTitle(m){
+  const cat=(m.category||'').toLowerCase();
+  if(cat.includes('jump')) return 'Niatnya Santai, Malah Kena JUMPSCARE 😭';
+  if(cat.includes('funny')||cat.includes('lucu')) return 'Nggak Bisa Nahan Ketawa di Bagian Ini 😂';
+  if(cat.includes('panic')||cat.includes('panik')) return 'Paniknya Mulai di Sini 😭';
+  if(cat.includes('chase')||cat.includes('dikejar')) return 'Dikejar Sampai Nggak Bisa Mikir 😭';
+  if(cat.includes('death')||cat.includes('mati')) return 'Salah Sedikit, Langsung GAME OVER 💀';
+  if(cat.includes('angry')||cat.includes('marah')) return 'Sampai Emosinya Keluar 😂';
+  return 'Kejadian Ini Nggak Ada yang Nyangka 😳';
 }
 function classifyMoment(s){
   const scores = categoryScores(s);
@@ -41,13 +88,15 @@ function categoryScores(s){
   const audio=clamp(s.audio||0,0,1), jump=clamp(s.audioJump||0,0,1), motion=clamp(s.motion||0,0,1), visual=clamp(s.visualJump||0,0,1);
   const event=clamp(s.event||0,0,1), build=clamp(s.build||0,0,1), novelty=clamp(s.novelty||0,0,1), reaction=clamp(s.reaction||0,0,1);
   return {
-    jumpscare:clamp(jump*.48+visual*.27+event*.25,0,1),
-    surprise:clamp(event*.42+jump*.25+novelty*.23+visual*.10,0,1),
-    angry:clamp(audio*.30+jump*.22+reaction*.28+event*.20,0,1),
-    funny:clamp(reaction*.32+novelty*.28+event*.20+audio*.20,0,1),
-    panic:clamp(audio*.36+build*.28+jump*.18+motion*.18,0,1),
-    chase:clamp(motion*.48+build*.24+event*.18+audio*.10,0,1),
-    death:clamp(event*.34+visual*.22+jump*.16+(1-audio)*.12+motion*.16,0,1)
+    // Jumpscare diprioritaskan oleh lonjakan audio + perubahan visual yang tiba-tiba,
+    // bukan sekadar gerakan yang berlangsung lama seperti adegan dikejar.
+    jumpscare:clamp(jump*.62+visual*.18+event*.20,0,1),
+    surprise:clamp(event*.45+jump*.25+novelty*.20+visual*.10,0,1),
+    angry:clamp(audio*.25+jump*.20+reaction*.35+event*.20,0,1),
+    funny:clamp(reaction*.35+novelty*.30+event*.20+audio*.15,0,1),
+    panic:clamp(audio*.38+build*.25+jump*.20+motion*.17,0,1),
+    chase:clamp(motion*.42+build*.22+event*.18+audio*.10+reaction*.08,0,1),
+    death:clamp(event*.34+visual*.22+jump*.18+(1-audio)*.10+motion*.16,0,1)
   };
 }
 function categoryScore(s,key){return Math.round(categoryScores(s)[key]*100);}
@@ -101,6 +150,9 @@ function detectCandidates(samples,duration){
     if(s.audio>0.55&&s.motion>0.35)score+=12;
     if(audioJump>0.25&&s.audio>0.3)score+=10;
     if(event>.55 && (audioJump>.18 || visualJump>.15))score+=8;
+    // Bonus untuk pola jumpscare: lonjakan audio dan visual yang sangat mendadak.
+    if(audioJump>.32 && visualJump>.16)score+=14;
+    if(s.audio>.45 && audioJump>.28)score+=8;
     score=Math.round(clamp(score,0,100));
     const signals={reaction,event,build,novelty,audioJump,visualJump};
     out.push({...s,score,signals,categoryScores:categoryScores({...s,signals})});
@@ -152,7 +204,7 @@ async function scanVideo(){
   try{
     const v=await getVideoInfo(sourceURL),duration=v.duration;
     // Adaptive interval: enough coverage for long videos without frame-by-frame decoding.
-    const step=duration>7200?10:duration>3600?8:duration>1800?6:duration>900?5:duration>300?3.5:2.5;
+    const step=duration>7200?8:duration>3600?6:duration>1800?4.5:duration>900?3:duration>600?2:duration>300?1.5:1;
     const total=Math.ceil(duration/step);const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});canvas.width=320;canvas.height=180;
     const audioV=document.createElement('video');audioV.src=sourceURL;audioV.preload='auto';audioV.playsInline=true;audioV.crossOrigin='anonymous';audioV.muted=true;
     let ac=null,analyser=null,audioReady=false;try{ac=new AudioContext();const src=ac.createMediaElementSource(audioV);analyser=ac.createAnalyser();analyser.fftSize=512;src.connect(analyser);analyser.connect(ac.destination);audioReady=true}catch(e){audioReady=false}
@@ -189,7 +241,7 @@ async function scanVideo(){
       m.priorityRating=Number(clamp(7.0 + normalized*3.0 - rankPenalty,0,10).toFixed(1));
     });
     state.allMoments=picked;state.moments=picked;updateProgress(92,'Membuat penjelasan momen...');
-    state.moments.forEach((m,i)=>m.title=`${m.category} #${i+1}`);
+    state.moments.forEach((m,i)=>{m.rank=i;m.title=viralTitle(m);});
     updateProgress(100,'Analisis selesai. Momen terbaik siap ditampilkan.');await wait(150);renderResults();
   }catch(err){console.error(err);toast('Smart Scan gagal: '+(err.message||'browser tidak dapat membaca video ini.'));$('#scanMessage').textContent='Scan gagal. Coba video lain atau browser Chromium terbaru.'}
   finally{scanBusy=false;$('#scanBtn').disabled=false;$('#scanBtn').textContent='↻ Scan Lagi'}
@@ -199,11 +251,12 @@ function renderResults(){
   const all=state.allMoments.length?state.allMoments:state.moments;
   let m=activeFilter==='all'?all:all.filter(x=>{
     const cs=x.categoryScores||categoryScores(x);
-    return (cs[activeFilter]||0)>=0.18;
+    return (cs[activeFilter]||0)>=0.24;
   }).sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0));
   if(activeFilter!=='all' && !m.length){
-    m=all.slice().sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0)).slice(0,12);
+    m=all.slice().sort((a,b)=>(b.categoryScores?.[activeFilter]||0)-(a.categoryScores?.[activeFilter]||0)).slice(0,15);
   }
+  if(activeFilter!=='all') m=m.slice(0,15);
   state.moments=m;
   $('#resultCount').textContent=`${m.length} momen`;
   $('#resultSummary').textContent=m.length?`Menampilkan kandidat ${activeFilter==='all'?'semua jenis':activeFilter}. Prioritas relatif dihitung dari lonjakan audio, perubahan visual, build-up, intensitas, kejadian, dan penalti bagian monoton.`:'Tidak ada kandidat kuat untuk jenis momen ini.';
@@ -214,7 +267,7 @@ function renderResults(){
   $('#momentGrid').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>selectMoment(m[+b.dataset.i+1]));selectMoment(top);
 }
 function reasonFor(m){const s=m.signals||{};const parts=[];if(s.audioJump>.18)parts.push('lonjakan audio');if(s.event>.42)parts.push('indikasi kejadian mendadak');if(s.motion>.35)parts.push('aktivitas visual tinggi');if(s.reaction>.5)parts.push('reaksi/intensitas tinggi');if(s.visualJump>.15)parts.push('perubahan visual');if(s.build>.4)parts.push('ada build-up sebelum kejadian');return parts.length?parts.join(', ')+'.':'kombinasi sinyal visual dan audio paling kuat di sekitar timestamp ini.'}
-function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(selectedMoment.title)} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
+function selectMoment(m){selectedMoment={...m,duration:m.sourceDuration||m.duration};$('#previewOverlay').textContent=`${selectedMoment.title} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${fmt(selectedMoment.start)} · ${Math.round(selectedMoment.duration)} detik · 9:16`;$('#selectedInfo').innerHTML=`<b>${escapeHTML(selectedMoment.title)}</b><br>⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10 · ${escapeHTML(selectedMoment.category)}<br>${fmt(selectedMoment.start)} → ${fmt(selectedMoment.start+selectedMoment.duration)} · <b>${Math.round(selectedMoment.duration)} detik</b><br><small>${escapeHTML(reasonFor(selectedMoment))}</small>`;$('#makeClipBtn').disabled=false;$('#captionCard').innerHTML=`<div class="caption-title">${escapeHTML(viralTitle(selectedMoment))} · ⭐ ${selectedMoment.priorityRating?.toFixed(1)||'0.0'}/10</div><div class="caption-text">${escapeHTML(captionFor(selectedMoment))}</div><div class="hashtags">${hashtags(selectedMoment)}</div>`;renderStudioPreview(selectedMoment)}
 document.querySelectorAll('#momentFilters button').forEach(btn=>btn.onclick=()=>{activeFilter=btn.dataset.filter;document.querySelectorAll('#momentFilters button').forEach(b=>b.classList.toggle('active',b===btn));if(state.allMoments.length)renderResults()});
 $('#scanBtn').onclick=scanVideo;
 
@@ -321,6 +374,18 @@ async function detectFacecamRegion(v){
   for(const r of regions){const score=skinScore(x,Math.round(r.x*c.width),Math.round(r.y*c.height),Math.round(r.w*c.width),Math.round(r.h*c.height));if(!best||score>best.score)best={...r,score}}
   return best&&best.score>.045?best:null;
 }
+function detectFaceCropInRegion(v,region){
+  try{
+    const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});c.width=480;c.height=270;
+    x.drawImage(v,region.x*v.videoWidth,region.y*v.videoHeight,region.w*v.videoWidth,region.h*v.videoHeight,0,0,c.width,c.height);
+    const d=x.getImageData(0,0,c.width,c.height).data;let minX=c.width,minY=c.height,maxX=0,maxY=0,count=0,sumX=0,sumY=0;
+    for(let y=0;y<c.height;y+=2)for(let xx=0;xx<c.width;xx+=2){const i=(y*c.width+xx)*4,r=d[i],g=d[i+1],b=d[i+2];const skin=r>75&&g>30&&b>15&&r>g*1.12&&g>b*1.03&&(r-g)>12;if(skin){minX=Math.min(minX,xx);minY=Math.min(minY,y);maxX=Math.max(maxX,xx);maxY=Math.max(maxY,y);sumX+=xx;sumY+=y;count++;}}
+    if(count<30)return null;
+    const cx=sumX/count,cy=sumY/count;const bw=Math.max(70,(maxX-minX)*1.35),bh=Math.max(70,(maxY-minY)*1.55);
+    const ar=(wRatio=region.w*v.videoWidth)/(hRatio=region.h*v.videoHeight);let fw=bw,fh=bh;if(fw/fh>ar)fh=fw/ar;else fw=fh*ar;
+    return {x:clamp((cx/c.width)*region.w*v.videoWidth-fw/2,0,v.videoWidth-fw),y:clamp((cy/c.height)*region.h*v.videoHeight-fh/2,0,v.videoHeight-fh),w:fw,h:fh};
+  }catch{return null}
+}
 function drawVertical(ctx,v,w,h){
   ctx.fillStyle='#05070b';ctx.fillRect(0,0,w,h);
   const vw=v.videoWidth||16,vh=v.videoHeight||9;
@@ -335,7 +400,8 @@ function drawVertical(ctx,v,w,h){
   const sx=(dw>w-sidePad*2)?(dw-(w-sidePad*2))/2/scale:0;
   ctx.drawImage(v,gx+sx,gy,gw-(sx*2),gh,sidePad,topPad,w-sidePad*2,topH-topPad*2);
   if(facecamRegion){
-    const fx=facecamRegion.x*vw,fy=facecamRegion.y*vh,fw=facecamRegion.w*vw,fh=facecamRegion.h*vh;
+    const face=facecamRegion.face||null;
+    const fx=face?face.x:facecamRegion.x*vw,fy=face?face.y:facecamRegion.y*vh,fw=face?face.w:facecamRegion.w*vw,fh=face?face.h:facecamRegion.h*vh;
     const targetW=w-sidePad*2,targetH=bottomH-12;
     const scaleF=Math.max(targetW/fw,targetH/fh),sw=targetW/scaleF,sh=targetH/scaleF;
     const centerX=fx+fw/2,centerY=fy+fh/2;
@@ -375,7 +441,7 @@ async function makeClip(){
 
     // Deteksi facecam tetap sama; hanya jalur export yang diperbaiki.
     facecamRegion=null;
-    try{facecamRegion=await detectFacecamRegion(v)}catch(e){console.warn('Facecam heuristic unavailable',e)}
+    try{facecamRegion=await detectFacecamRegion(v);if(facecamRegion)facecamRegion.face=detectFaceCropInRegion(v,facecamRegion)}catch(e){console.warn('Facecam heuristic unavailable',e)}
 
     const canvas=document.createElement('canvas');
     canvas.width=720;
@@ -387,22 +453,10 @@ async function makeClip(){
     videoStream=v.captureStream();
     if(!videoStream.getVideoTracks().length)throw new Error('Track video sumber tidak tersedia.');
 
-    // Ambil audio melalui Web Audio -> MediaStreamDestination.
-    // Ini lebih stabil daripada mengandalkan audio track captureStream() yang
-    // pada beberapa browser bisa kosong ketika video berasal dari Blob URL.
-    try{
-      audioCtx=new (window.AudioContext||window.webkitAudioContext)();
-      audioSource=audioCtx.createMediaElementSource(v);
-      audioDest=audioCtx.createMediaStreamDestination();
-      audioSource.connect(audioDest);
-      if(audioCtx.state==='suspended')await audioCtx.resume();
-    }catch(e){
-      console.warn('WebAudio export unavailable, fallback ke captureStream audio:',e);
-      audioCtx=null;audioSource=null;audioDest=null;
-    }
-
-    canvasStream=canvas.captureStream(30);
-    const audioTracks=audioDest?.stream?.getAudioTracks?.()||videoStream.getAudioTracks();
+    // Gunakan audio track asli dari captureStream sumber. Ini menghindari
+    // resampling WebAudio yang pada beberapa browser membuat suara tersendat/hilang.
+    canvasStream=canvas.captureStream(60);
+    const audioTracks=videoStream.getAudioTracks();
     if(!audioTracks.length)throw new Error('Track audio video sumber tidak tersedia.');
     combined=new MediaStream([
       ...canvasStream.getVideoTracks(),
@@ -412,7 +466,7 @@ async function makeClip(){
     let mime='video/webm;codecs=vp9,opus';
     if(!MediaRecorder.isTypeSupported(mime))mime='video/webm;codecs=vp8,opus';
     if(!MediaRecorder.isTypeSupported(mime))mime='video/webm';
-    const recOptions={mimeType:mime,videoBitsPerSecond:4_500_000,audioBitsPerSecond:192_000};
+    const recOptions={mimeType:mime,videoBitsPerSecond:6_000_000,audioBitsPerSecond:192_000};
     rec=new MediaRecorder(combined,recOptions);
     const chunks=[];
     rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
@@ -482,7 +536,7 @@ async function makeClip(){
     $('#downloadBtn').classList.remove('hidden','disabled');
     $('#downloadBtn').setAttribute('aria-disabled','false');
     $('#downloadNote').textContent='Klip siap. Klik Download Klip untuk menyimpan WebM 9:16 dengan audio game + suara konten kreator.';
-    $('#exportStatus').textContent=facecamRegion?'Klip siap — 9:16 + audio game/kreator + adaptive facecam framing.':'Klip siap — 9:16 + audio game/kreator.';
+    $('#exportStatus').textContent=facecamRegion?'Klip siap — gameplay atas + wajah kreator bawah + audio asli.':'Klip siap — gameplay atas + audio asli.';
     toast('Klip selesai dibuat.');
   }catch(e){
     console.error(e);
